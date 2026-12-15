@@ -1,0 +1,17 @@
+{
+  "name": "AALCGT - Gestion Association",
+  "short_name": "AALCGT",
+  "description": "Gestion des membres, de la caisse, des opportunités et des échanges de l'AALCGT.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f0f2f5",
+  "theme_color": "#2c3e50",
+  "icons": [
+    {
+      "src": "logo.jpeg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
