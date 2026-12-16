@@ -1798,7 +1798,7 @@
         function escapeHtml(t){ var d=document.createElement('div'); d.textContent=t||''; return d.innerHTML; }
         function roleLabel(role){return role==='superadmin'?'Super-administrateur':role==='admin'?'Administrateur':'Membre';}
         function hasPermission(u,right){return !!(u&&(u.role==='superadmin'||(u.role==='admin'&&u.permissions&&u.permissions[right]===true)));}
-        function canManageCash(u){ return !!(u&&(hasPermission(u,'manage_finance')||u.bureauRole==='tresorier')); }
+        function canManageCash(u){ return !!(u&&(hasPermission(u,'manage_finance')||u.bureauRole==='tresorier'||u.bureauRole==='tresorier-adjoint')); }
         function saveData(){ localStorage.setItem('asso_tx',JSON.stringify(transactions)); localStorage.setItem('asso_messages',JSON.stringify(messages)); localStorage.setItem('asso_settings',JSON.stringify(settings)); localStorage.setItem('asso_audit',JSON.stringify(auditLog)); localStorage.setItem('asso_archives',JSON.stringify(archives)); localStorage.setItem('asso_groups',JSON.stringify(groups));localStorage.setItem('asso_opps',JSON.stringify(opportunities)); }
         async function saveTransactions(){
             try{var result=await apiRequest('/data/transactions',{method:'PUT',body:JSON.stringify({transactions:transactions})});transactions=result.transactions;saveData();return true;}
@@ -3272,9 +3272,9 @@ function printReceipt(){
                 var brLabel=u.bureauRole?(BUREAU_ROLES[u.bureauRole]||{label:u.bureauRole}).label:'';
                 var actions='<div style="display:flex;gap:4px;flex-wrap:wrap;">';
                 actions+='<button class="sm ghost" onclick="viewMember('+u.id+')" title="Voir détail">👁️</button>';
-                if(isAdmin&&u.id!==currentUser.id&&(!isSuperAdmin&&u.role!=='superadmin'||isSuperAdmin)){actions+='<button class="sm primary" onclick="editMember('+u.id+')" title="Modifier">✏️</button>';}
+                if(isAdmin&&u.id!==currentUser.id&&(isSuperAdmin||u.role==='membre')){actions+='<button class="sm primary" onclick="editMember('+u.id+')" title="Modifier">✏️</button>';}
                 if(isAdmin&&u.id!==currentUser.id&&(isSuperAdmin||u.role==='membre'))actions+='<button class="sm danger" onclick="deleteUser('+u.id+')" title="Supprimer">🗑️</button>';
-                if(isAdmin&&u.id!==currentUser.id){actions+='<button class="sm secondary" onclick="promptBureauRole('+u.id+')" title="Attribuer un mandat associatif">🏛️</button>';}
+                if(isAdmin&&u.id!==currentUser.id&&(isSuperAdmin||u.role==='membre')){actions+='<button class="sm secondary" onclick="promptBureauRole('+u.id+')" title="Attribuer un mandat associatif">🏛️</button>';}
                 actions+='</div>';
                 tb.innerHTML+='<tr><td><div class="member-avatar">'+(u.name||u.username||'?').charAt(0).toUpperCase()+'</div></td><td><strong>'+escapeHtml(u.name||u.username)+'</strong></td><td>'+escapeHtml(u.username)+'</td><td><span class="badge '+(roleColors[u.role]||'badge-info')+'">'+roleLabel(u.role)+'</span>'+(brLabel?' <span class="bureau-role-badge" style="font-size:0.7rem;">'+brLabel+'</span>':'')+'</td><td>'+(u.email||'-')+'</td><td>'+(u.phone||'-')+'</td><td>'+(u.joinDate||'-')+'</td><td><span class="badge badge-success">Actif</span></td><td>'+actions+'</td></tr>';
             }
@@ -3354,6 +3354,9 @@ function printReceipt(){
             if(!name||!username)return alert('Nom et utilisateur requis.');
             var isSuperAdmin=currentUser&&currentUser.role==='superadmin';
             var editedUser=editId?users.find(function(user){return user.id===Number(editId);}):null;
+            if(!isSuperAdmin&&editedUser&&editedUser.role!=='membre'){
+                return alert('Seul le super-administrateur peut gérer les comptes administrateurs.');
+            }
             if(!isSuperAdmin&&role==='admin'&&(!editedUser||editedUser.role!=='admin')){
                 return alert('Seul le super-administrateur peut nommer des administrateurs.');
             }

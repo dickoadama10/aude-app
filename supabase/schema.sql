@@ -154,7 +154,7 @@ AS $$
     SELECT EXISTS (
         SELECT 1 FROM public.profiles
         WHERE auth_user_id = auth.uid() AND is_active AND (
-            role = 'superadmin' OR bureau_role = 'tresorier' OR
+            role = 'superadmin' OR bureau_role IN ('tresorier', 'tresorier-adjoint') OR
             (role = 'admin' AND permissions_json ->> 'manage_finance' = 'true')
         )
     )
@@ -229,6 +229,17 @@ BEGIN
         SELECT 1 FROM auth.users WHERE id = OLD.auth_user_id AND email = NEW.email
     ) THEN
         RAISE EXCEPTION 'L’adresse e-mail doit être modifiée via Supabase Auth.';
+    END IF;
+    IF NOT public.is_superadmin() AND OLD.role <> 'membre' AND
+        OLD.auth_user_id IS DISTINCT FROM auth.uid() AND (
+            NEW.username IS DISTINCT FROM OLD.username OR
+            NEW.name IS DISTINCT FROM OLD.name OR
+            NEW.phone IS DISTINCT FROM OLD.phone OR
+            NEW.profile_json IS DISTINCT FROM OLD.profile_json OR
+            NEW.bureau_role IS DISTINCT FROM OLD.bureau_role OR
+            NEW.is_active IS DISTINCT FROM OLD.is_active
+        ) THEN
+        RAISE EXCEPTION 'Seul le super-administrateur peut gérer les comptes administrateurs.';
     END IF;
     IF NOT public.is_superadmin() AND (
         NEW.role IS DISTINCT FROM OLD.role OR
