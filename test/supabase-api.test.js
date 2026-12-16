@@ -33,6 +33,12 @@ test('browser API honors permissions on public profiles and denies missing right
     });
     assert.equal(treasurer.authorized, true);
 
+    const assistantTreasurer = await api.request('/admin/access?permission=manage_finance', {}, {
+        role: 'membre',
+        bureauRole: 'tresorier-adjoint'
+    });
+    assert.equal(assistantTreasurer.authorized, true);
+
     await assert.rejects(
         api.request('/admin/access?permission=manage_members', {}, {
             role: 'admin',
@@ -40,6 +46,34 @@ test('browser API honors permissions on public profiles and denies missing right
         }),
         (error) => error.status === 403
     );
+});
+
+test('treasurer deputies can manage existing transactions', async () => {
+    const existing = [{ id: 1, type: 'recette', status: 'validated', amount: 100 }];
+    const updated = [{ id: 1, type: 'recette', status: 'validated', amount: 150 }];
+    const savedRows = [];
+    const client = {
+        from: () => ({
+            select() {
+                return {
+                    eq() { return this; },
+                    maybeSingle: async () => ({ data: { data_json: existing }, error: null })
+                };
+            },
+            upsert: async (row) => {
+                savedRows.push(row);
+                return { data: row, error: null };
+            }
+        })
+    };
+    const api = createApi(undefined, client);
+
+    await api.request('/data/transactions', {
+        method: 'PUT',
+        body: JSON.stringify({ transactions: updated })
+    }, { id: 1, role: 'membre', bureauRole: 'tresorier-adjoint' });
+
+    assert.deepEqual(JSON.parse(JSON.stringify(savedRows[0].data_json)), updated);
 });
 
 test('auth emails always use the configured GitHub Pages redirect', async () => {
@@ -213,6 +247,40 @@ test('member managers cannot change system administrator roles or assign unknown
         }, { id: 1, role: 'admin', permissions: { manage_members: true } }),
         /Fonction au bureau invalide/
     );
+});
+
+test('member managers cannot edit or deactivate administrator accounts', async () => {
+    const adminProfile = { id: 2, role: 'admin', username: 'admin', name: 'Admin', profile_json: {} };
+    let updateAttempted = false;
+    const client = {
+        from: () => {
+            const query = {
+                select() { return this; },
+                eq() { return this; },
+                single() { return Promise.resolve({ data: adminProfile, error: null }); },
+                update() { updateAttempted = true; return this; },
+                then(resolve, reject) {
+                    return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+                }
+            };
+            return query;
+        }
+    };
+    const api = createApi(undefined, client);
+    const memberManager = { id: 1, role: 'admin', permissions: { manage_members: true } };
+
+    await assert.rejects(
+        api.request('/admin/users/2', {
+            method: 'PATCH',
+            body: JSON.stringify({ name: 'Changed' })
+        }, memberManager),
+        /Seul le super-administrateur peut gérer les comptes administrateurs/
+    );
+    await assert.rejects(
+        api.request('/admin/users/2', { method: 'DELETE' }, memberManager),
+        /Seul le super-administrateur peut gérer les comptes administrateurs/
+    );
+    assert.equal(updateAttempted, false);
 });
 
 test('superadmin cannot remove the mandatory member-management access from an administrator', async () => {

@@ -248,7 +248,7 @@
     function requirePermission(profile, permission) {
         const bureauRole = profile && (profile.bureau_role || profile.bureauRole);
         if (!hasPermission(profile, permission) &&
-            !(permission === 'manage_finance' && bureauRole === 'tresorier')) {
+            !(permission === 'manage_finance' && ['tresorier', 'tresorier-adjoint'].includes(bureauRole))) {
             const error = new Error('Cette action n’est pas autorisée pour votre compte.');
             error.status = 403;
             throw error;
@@ -551,7 +551,7 @@
             if (!Array.isArray(submitted)) throw new Error('La liste des transactions est invalide.');
             const existing = await appData('transactions', []);
             if (!hasPermission(profile, 'manage_finance') &&
-                (profile.bureau_role || profile.bureauRole) !== 'tresorier') {
+                !['tresorier', 'tresorier-adjoint'].includes(profile.bureau_role || profile.bureauRole)) {
                 const submittedById = new Map(submitted.map((item) => [item.id, item]));
                 if (existing.some((item) => JSON.stringify(item) !== JSON.stringify(submittedById.get(item.id)))) {
                     const error = new Error('Vous ne pouvez que soumettre de nouvelles transactions en attente.');
@@ -689,6 +689,9 @@
                 throw new Error('Vous ne pouvez pas modifier votre propre rôle.');
             }
             const old = await dataOf(db.from('profiles').select('*').eq('id', id).single());
+            if (profile.role !== 'superadmin' && old.role !== 'membre') {
+                throw new Error('Seul le super-administrateur peut gérer les comptes administrateurs.');
+            }
             if (profile.role !== 'superadmin' && body.role !== undefined && body.role !== old.role) {
                 throw new Error('Seul le super-administrateur peut modifier le rôle administrateur.');
             }
@@ -720,8 +723,13 @@
         }
         if (userMatch && method === 'DELETE') {
             requirePermission(profile, 'manage_members');
-            if (Number(userMatch[1]) === profile.id) throw new Error('Vous ne pouvez pas désactiver votre propre compte.');
-            await dataOf(db.from('profiles').update({ is_active: false }).eq('id', Number(userMatch[1])));
+            const id = Number(userMatch[1]);
+            if (id === profile.id) throw new Error('Vous ne pouvez pas désactiver votre propre compte.');
+            const target = await dataOf(db.from('profiles').select('role').eq('id', id).single());
+            if (profile.role !== 'superadmin' && target.role !== 'membre') {
+                throw new Error('Seul le super-administrateur peut gérer les comptes administrateurs.');
+            }
+            await dataOf(db.from('profiles').update({ is_active: false }).eq('id', id));
             return null;
         }
         throw new Error('Opération Supabase inconnue : ' + method + ' ' + path);
