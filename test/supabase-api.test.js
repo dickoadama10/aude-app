@@ -149,6 +149,35 @@ test('browser API reports missing Supabase configuration explicitly', async () =
     );
 });
 
+test('audit retries with the same IDs do not duplicate offline actions', async () => {
+    const calls = [];
+    const client = {
+        from: (table) => ({
+            insert: async (row) => {
+                calls.push({ table, row });
+                const duplicate = calls.filter((call) => call.table === table).length > 1;
+                return { error: duplicate ? { code: '23505', message: 'duplicate key' } : null };
+            }
+        })
+    };
+    const api = createApi(undefined, client);
+    const request = {
+        method: 'POST',
+        body: JSON.stringify({ action: 'Mise à jour hors ligne', id: 1700000000000001, archiveId: 1700000000000002 })
+    };
+    const profile = { id: 7, username: 'member', role: 'membre' };
+
+    await api.request('/audit', request, profile);
+    await api.request('/audit', request, profile);
+
+    assert.deepEqual(calls.map((call) => [call.table, call.row.id]), [
+        ['audit_logs', 1700000000000001],
+        ['archives', 1700000000000002],
+        ['audit_logs', 1700000000000001],
+        ['archives', 1700000000000002]
+    ]);
+});
+
 test('superadmin role changes assign member-management access to admins and clear it on demotion', async () => {
     for (const [oldRole, newRole] of [['membre', 'admin'], ['admin', 'membre']]) {
         const storedProfile = {

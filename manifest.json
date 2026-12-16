@@ -9,9 +9,28 @@
   "theme_color": "#2c3e50",
   "icons": [
     {
-      "src": "logo.jpeg",
+      "src": "assets/app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/app-icon-512.png",
       "sizes": "512x512",
-      "type": "image/jpeg"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    },
+    {
+      "src": "logo.jpeg",
+      "sizes": "290x222",
+      "type": "image/jpeg",
+      "purpose": "any"
     }
   ]
 }

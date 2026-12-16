@@ -433,13 +433,20 @@
     }
 
     async function logAudit(request, profile) {
-        const action = String(bodyOf(request).action || '').trim();
+        const body = bodyOf(request);
+        const action = String(body.action || '').trim();
         if (!action || action.length > 500) throw new Error('L’action à journaliser est invalide.');
         const time = new Date().toLocaleString('fr-FR');
-        const entry = { id: Date.now(), time, user: profile.username, userId: profile.id, action };
-        const archive = Object.assign({ id: Date.now() + 1, type: 'system' }, entry);
-        await dataOf(getClient().from('audit_logs').insert({ id: entry.id, user_id: profile.id, payload: entry }));
-        await dataOf(getClient().from('archives').insert({ id: archive.id, owner_id: profile.id, payload: archive }));
+        const entryId = Number.isSafeInteger(body.id) && body.id > 0 ? body.id : Date.now();
+        const archiveId = Number.isSafeInteger(body.archiveId) && body.archiveId > 0 ? body.archiveId : entryId + 1;
+        const entry = { id: entryId, time, user: profile.username, userId: profile.id, action };
+        const archive = Object.assign({}, entry, { id: archiveId, type: 'system' });
+        const { error: auditError } = await getClient().from('audit_logs')
+            .insert({ id: entry.id, user_id: profile.id, payload: entry });
+        if (auditError && auditError.code !== '23505') fail(auditError);
+        const { error: archiveError } = await getClient().from('archives')
+            .insert({ id: archive.id, owner_id: profile.id, payload: archive });
+        if (archiveError && archiveError.code !== '23505') fail(archiveError);
         return { entry, archive };
     }
 
