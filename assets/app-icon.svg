@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#2c3e50"/>
+  <circle cx="256" cy="210" r="152" fill="#f3c64e"/>
+  <path d="M256 105 165 310h45l18-43h57l18 43h45L256 105Zm0 92 14 35h-28l14-35Z" fill="#2c3e50"/>
+  <text x="256" y="413" fill="#fff" font-family="Arial,sans-serif" font-size="49" font-weight="700" text-anchor="middle">AALCGT</text>
+</svg>

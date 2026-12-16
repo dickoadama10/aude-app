@@ -6,6 +6,8 @@
     <meta name="theme-color" content="#2c3e50">
     <meta name="description" content="Application de gestion de l'association des anciens du lycée Coffi Gadeau Tiebissou">
     <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="assets/app-icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="assets/app-icon-192.png">
     <title>Gestion Association</title>
     <style>
         :root {
@@ -105,6 +107,10 @@
         .notif-badge { position: absolute; top: -5px; right: -5px; background: var(--danger); color: white; font-size: 0.65rem; padding: 2px 5px; border-radius: 50%; animation: badge-pulse 2s ease-in-out infinite; }
         @keyframes badge-pulse { 0%,100%{transform:scale(1);} 50%{transform:scale(1.2);} }
         .user-badge { background: var(--form-green); color: var(--form-white); padding: 4px 10px; border-radius: 12px; font-size: 0.8rem; font-weight: bold; }
+        .connectivity-tools { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:6px 16px; background:var(--card-bg); border-bottom:1px solid var(--border); }
+        #connection-status { margin-right:auto; font-size:0.85rem; color:var(--text); }
+        .connectivity-tools button { padding:6px 10px; border:1px solid var(--border); border-radius:8px; background:var(--card-bg); color:var(--text); cursor:pointer; font-weight:600; }
+        .connectivity-tools button:disabled { opacity:0.55; cursor:wait; }
 
         nav {
             background: var(--brand-gradient);
@@ -423,6 +429,9 @@
             .user-badge { font-size: 0.65rem; padding: 2px 6px; }
             .notif-bell { font-size: 1.1rem; }
             .notif-badge { font-size: 0.55rem; padding: 1px 4px; top: -3px; right: -3px; }
+            .connectivity-tools { position:sticky; top:48px; z-index:98; padding:5px 8px; gap:5px; }
+            #connection-status { font-size:0.72rem; }
+            .connectivity-tools button { padding:5px 7px; font-size:0.72rem; }
 
             /* --- Navigation hamburger --- */
             nav {
@@ -899,6 +908,11 @@
                 <div class="header-icon-btn" id="btn-logout" onclick="logout()" title="Déconnexion" style="display:none;">⎋</div>
             </div>
         </header>
+        <div class="connectivity-tools" aria-label="Connexion et installation">
+            <span id="connection-status" role="status" aria-live="polite">Vérification de la connexion…</span>
+            <button type="button" id="refresh-data-button" onclick="refreshApplication()">↻ Actualiser</button>
+            <button type="button" id="install-app-button" onclick="installApplication()">⬇ Installer</button>
+        </div>
 
         <div class="nav-hamburger" id="nav-hamburger" onclick="document.querySelector('nav').classList.toggle('nav-open'); this.textContent = document.querySelector('nav').classList.contains('nav-open') ? '✕' : '☰';" style="background:var(--brand-gradient);position:sticky;top:0;z-index:99;">☰</div>
         <nav>
@@ -1765,6 +1779,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
+    <script src="offline-store.js"></script>
     <script src="supabase-api.js"></script>
     <script>
         try{
@@ -1787,7 +1802,7 @@
         var messages = readLocalJson('asso_messages', []);
         var auditLog = readLocalJson('asso_audit', []);
         var settings = readLocalJson('asso_settings', { name: 'AUBE des Anciens du Lycee Coffi Gadeau Tiebissou' });
-        var dashboardContent = { events: [], announcements: [], goalAmount: 0 };
+        var dashboardContent = readLocalJson('asso_dashboard_content', { events: [], announcements: [], goalAmount: 0 });
         var opportunities = readLocalJson('asso_opps', []);
         var archives = readLocalJson('asso_archives', []);
         var groups = readLocalJson('asso_groups', []);
@@ -1799,7 +1814,7 @@
         function roleLabel(role){return role==='superadmin'?'Super-administrateur':role==='admin'?'Administrateur':'Membre';}
         function hasPermission(u,right){return !!(u&&(u.role==='superadmin'||(u.role==='admin'&&u.permissions&&u.permissions[right]===true)));}
         function canManageCash(u){ return !!(u&&(hasPermission(u,'manage_finance')||u.bureauRole==='tresorier'||u.bureauRole==='tresorier-adjoint')); }
-        function saveData(){ localStorage.setItem('asso_tx',JSON.stringify(transactions)); localStorage.setItem('asso_messages',JSON.stringify(messages)); localStorage.setItem('asso_settings',JSON.stringify(settings)); localStorage.setItem('asso_audit',JSON.stringify(auditLog)); localStorage.setItem('asso_archives',JSON.stringify(archives)); localStorage.setItem('asso_groups',JSON.stringify(groups));localStorage.setItem('asso_opps',JSON.stringify(opportunities)); }
+        function saveData(){ localStorage.setItem('asso_tx',JSON.stringify(transactions)); localStorage.setItem('asso_messages',JSON.stringify(messages)); localStorage.setItem('asso_settings',JSON.stringify(settings)); localStorage.setItem('asso_audit',JSON.stringify(auditLog)); localStorage.setItem('asso_archives',JSON.stringify(archives)); localStorage.setItem('asso_groups',JSON.stringify(groups));localStorage.setItem('asso_opps',JSON.stringify(opportunities));localStorage.setItem('asso_dashboard_content',JSON.stringify(dashboardContent)); }
         async function saveTransactions(){
             try{var result=await apiRequest('/data/transactions',{method:'PUT',body:JSON.stringify({transactions:transactions})});transactions=result.transactions;saveData();return true;}
             catch(error){alert('Enregistrement des transactions impossible : '+error.message);await loadSharedData(false);renderTransactions();renderDashboard();return false;}
@@ -1878,9 +1893,423 @@
             applyOpportunityFavorites();
             saveData();
         }
-        async function apiRequest(path, options){
-            return window.SupabaseApi.request(path,options||{},currentUser);
+        function offlineCacheFor(userId){
+            return window.AALCGTOfflineStore.readCache(userId);
         }
+        function offlineCachedUsers(cache){
+            if(Array.isArray(cache.users))return cache.users;
+            if(adminManagementUsers.length)return adminManagementUsers;
+            return users;
+        }
+        function rememberOfflineProfile(profile){
+            if(!profile)return;
+            localStorage.setItem('aalcgt_cached_profile_v1',JSON.stringify(profile));
+        }
+        function restoreOfflineSnapshot(userId){
+            var cache=offlineCacheFor(userId);
+            users=cache.users||[];
+            adminManagementUsers=cache.users||[];
+            if(currentUser&&Array.isArray(cache.memberIds))currentUser.managesMembers=cache.memberIds;
+            applyOpportunityFavorites();
+        }
+        function cacheOfflineResponse(path,result){
+            if(!currentUser||!window.AALCGTOfflineStore)return;
+            var route=path.split('?')[0],cache=offlineCacheFor(currentUser.id);
+            if(route==='/members'){
+                cache.users=result.users||[];
+            }else if(route==='/admin/users'){
+                cache.users=result.users||[];
+            }else if(/^\/admin\/users\/\d+(?:\/permissions)?$/.test(route)){
+                var updatedProfile=result&&(result.user||result.admin);
+                if(updatedProfile)cache.users=(cache.users||[]).map(function(user){
+                    return Number(user.id)===Number(updatedProfile.id)?updatedProfile:user;
+                });
+            }else if(route==='/admin/managed-members'){
+                cache.memberIds=result.memberIds||[];
+                currentUser.managesMembers=cache.memberIds;
+            }
+            window.AALCGTOfflineStore.writeCache(currentUser.id,cache);
+        }
+        function updateConnectivityStatus(message){
+            var status=document.getElementById('connection-status');
+            var refreshButton=document.getElementById('refresh-data-button');
+            if(!status)return;
+            var pending=0;
+            try{
+                if(currentUser&&window.AALCGTOfflineStore)pending=window.AALCGTOfflineStore.readQueue(currentUser.id).length;
+            }catch(error){
+                status.textContent='Erreur du cache hors ligne : '+error.message;
+                return;
+            }
+            if(message)status.textContent=message;
+            else if(!navigator.onLine)status.textContent='Hors ligne — modifications conservées sur cet appareil'+(pending?' ('+pending+' à synchroniser)':'');
+            else if(pending)status.textContent='En ligne — '+pending+' modification(s) à synchroniser';
+            else status.textContent='En ligne — données actualisées';
+            if(refreshButton)refreshButton.textContent=pending?'↻ Synchroniser ('+pending+')':'↻ Actualiser';
+        }
+        function offlineError(message,status){
+            var error=new Error(message);
+            if(status)error.status=status;
+            return error;
+        }
+        function isNetworkUnavailable(error){
+            return !navigator.onLine||!!(error&&(error instanceof TypeError||
+                /failed to fetch|network|load failed|offline|fetch failed/i.test(error.message||'')));
+        }
+        function requireOfflinePermission(right){
+            var allowed=hasPermission(currentUser,right)||
+                (right==='manage_finance'&&currentUser&&['tresorier','tresorier-adjoint'].includes(currentUser.bureauRole));
+            if(!allowed)throw offlineError('Cette action n’est pas autorisée hors ligne avec votre rôle.',403);
+        }
+        function queueOfflineRequest(path,options){
+            if(!currentUser)throw offlineError('Connectez-vous une première fois en ligne pour travailler hors ligne.',401);
+            var method=String(options&&options.method||'GET').toUpperCase();
+            var request={method:method,body:typeof (options&&options.body)==='string'?(options&&options.body):JSON.stringify((options&&options.body)||{})};
+            var queue=window.AALCGTOfflineStore.readQueue(currentUser.id);
+            queue.push({path:path,request:request,createdAt:new Date().toISOString()});
+            window.AALCGTOfflineStore.writeQueue(currentUser.id,queue);
+            updateConnectivityStatus();
+        }
+        async function offlineRequest(path,options){
+            var method=String(options&&options.method||'GET').toUpperCase();
+            var route=path.split('?')[0];
+            var body=options&&options.body;
+            if(typeof body==='string')body=JSON.parse(body||'{}');
+            body=body||{};
+            if(route==='/auth/me'){
+                var cachedProfile=readLocalJson('aalcgt_cached_profile_v1',null);
+                if(cachedProfile)return {user:cachedProfile};
+                throw offlineError('Aucune session hors ligne disponible. Connectez-vous une première fois avec Internet.',401);
+            }
+            if(route==='/auth/logout'){
+                localStorage.setItem('aalcgt_offline_logout_v1','1');
+                if(navigator.onLine)try{
+                    var authClient=window.SupabaseApi.getClient();
+                    var logoutResult=await authClient.auth.signOut();
+                    if(logoutResult.error)throw logoutResult.error;
+                    localStorage.removeItem('aalcgt_offline_logout_v1');
+                }catch(error){
+                    if(!isNetworkUnavailable(error))throw error;
+                }
+                return null;
+            }
+            if(route.startsWith('/auth/')){
+                if(route==='/auth/profile'&&method==='PATCH'){
+                    if(!currentUser)throw offlineError('Connexion requise.',401);
+                    queueOfflineRequest(path,options);
+                    var updatedProfile=Object.assign({},currentUser);
+                    ['name','phone','email','address','birth','gender','city','proStatus','job','company','sector','level','experience','skills','promo','bio','notes']
+                        .forEach(function(field){if(typeof body[field]==='string')updatedProfile[field]=body[field];});
+                    currentUser=updatedProfile;
+                    rememberOfflineProfile(currentUser);
+                    return {user:currentUser};
+                }
+                throw offlineError('Cette opération d’authentification nécessite une connexion Internet.');
+            }
+            if(!currentUser)throw offlineError('Connectez-vous une première fois en ligne pour travailler hors ligne.',401);
+            var cache=offlineCacheFor(currentUser.id);
+            if(route==='/data'&&method==='GET'){
+                if(localStorage.getItem('aalcgt_data_cache_ready_'+currentUser.id)!=='1')
+                    throw offlineError('Les données partagées n’ont pas encore été chargées sur cet appareil. Connectez-vous en ligne une première fois.');
+                return {initialized:true,data:{
+                    transactions:transactions,opportunities:opportunities,groups:groups,messages:messages,
+                    archives:archives,auditLog:auditLog,settings:settings,dashboardContent:dashboardContent
+                }};
+            }
+            if(route==='/members'&&method==='GET'){
+                if(!Array.isArray(cache.users)&&!users.length)throw offlineError('La liste des membres n’a pas encore été chargée sur cet appareil.');
+                return {users:cache.users||users};
+            }
+            if(route==='/admin/access'&&method==='GET'){
+                var permission=new URLSearchParams(path.split('?')[1]||'').get('permission');
+                if(permission)requireOfflinePermission(permission);
+                else if(currentUser.role!=='superadmin'&&
+                    !['manage_settings','manage_members','view_audit','manage_data'].some(function(right){return hasPermission(currentUser,right);}))
+                    throw offlineError('Aucun droit d’administration ne vous a été attribué.',403);
+                return {authorized:true};
+            }
+            if(route==='/admin/managed-members'&&method==='GET'){
+                requireOfflinePermission('manage_members');
+                var cachedMemberIds=Array.isArray(cache.memberIds)?cache.memberIds:(currentUser.managesMembers||[]);
+                currentUser.managesMembers=cachedMemberIds;
+                return {memberIds:cachedMemberIds};
+            }
+            if(route==='/admin/users'&&method==='GET'){
+                requireOfflinePermission('manage_members');
+                return {users:offlineCachedUsers(cache)};
+            }
+            if(route==='/admin/permissions'&&method==='GET'){
+                if(currentUser.role!=='superadmin')throw offlineError('Cette action est réservée au super-administrateur.',403);
+                return {rights:['manage_settings','manage_members','manage_finance','manage_opportunities','view_audit','manage_data'],admins:offlineCachedUsers(cache).filter(function(user){return user.role==='admin';})};
+            }
+            if(route==='/admin/settings'&&method==='GET'){
+                requireOfflinePermission('manage_settings');
+                return {name:settings.name};
+            }
+            if(route==='/admin/dashboard-content'&&method==='GET'){
+                requireOfflinePermission('manage_settings');
+                return {dashboardContent:dashboardContent};
+            }
+            if(route==='/admin/data/export'&&method==='GET'){
+                requireOfflinePermission('manage_data');
+                var exported={transactions:transactions,opportunities:opportunities,groups:groups,messages:messages,archives:archives,auditLog:auditLog,settings:settings,dashboardContent:dashboardContent};
+                return Object.assign({},exported,{users:cache.users||users});
+            }
+            if(method==='PUT'&&route==='/data/transactions'){
+                if(!Array.isArray(body.transactions))throw offlineError('La liste des transactions est invalide.');
+                var existingTransactions=readLocalJson('asso_tx',[]);
+                var nextTransactions=body.transactions;
+                if(!canManageCash(currentUser)){
+                    var submittedById=new Map(nextTransactions.map(function(item){return [item.id,item];}));
+                    if(existingTransactions.some(function(item){return JSON.stringify(item)!==JSON.stringify(submittedById.get(item.id));}))
+                        throw offlineError('Vous ne pouvez que soumettre de nouvelles transactions en attente.',403);
+                    var oldIds=new Set(existingTransactions.map(function(item){return item.id;}));
+                    var additions=nextTransactions.filter(function(item){return !oldIds.has(item.id);});
+                    if(additions.some(function(item){return item.status!=='pending';}))
+                        throw offlineError('Seul un responsable de caisse peut valider une transaction.',403);
+                    nextTransactions=existingTransactions.concat(additions.map(function(item){return Object.assign({},item,{status:'pending',createdBy:currentUser.username});}));
+                }
+                queueOfflineRequest(path,options);
+                transactions=nextTransactions;saveData();
+                return {transactions:nextTransactions};
+            }
+            if(method==='PUT'&&route==='/data/opportunities'){
+                requireOfflinePermission('manage_opportunities');
+                if(!Array.isArray(body.opportunities))throw offlineError('La liste des opportunités est invalide.');
+                queueOfflineRequest(path,options);opportunities=body.opportunities;saveData();
+                return {opportunities:opportunities};
+            }
+            if(method==='PUT'&&route==='/data/groups'){
+                requireOfflinePermission('manage_members');
+                if(!Array.isArray(body.groups))throw offlineError('La liste des groupes est invalide.');
+                queueOfflineRequest(path,options);groups=body.groups;saveData();
+                return {groups:groups};
+            }
+            if(method==='PUT'&&route==='/data/messages'){
+                if(!Array.isArray(body.messages))throw offlineError('La liste des messages est invalide.');
+                queueOfflineRequest(path,options);messages=body.messages;saveData();
+                return {messages:messages,archives:archives};
+            }
+            if(method==='POST'&&route==='/audit'){
+                var action=String(body.action||'').trim();
+                if(!action||action.length>500)throw offlineError('L’action à journaliser est invalide.');
+                var entryId=Date.now()*1000+Math.floor(Math.random()*1000);
+                var auditRequest={method:'POST',body:JSON.stringify({action:action,id:entryId,archiveId:entryId+1})};
+                var entry={id:entryId,time:new Date().toLocaleString('fr-FR'),user:currentUser.username,userId:currentUser.id,action:action};
+                var archive=Object.assign({id:entryId+1,type:'system'},entry);
+                queueOfflineRequest(path,auditRequest);
+                return {entry:entry,archive:archive};
+            }
+            if(method==='PUT'&&route==='/admin/settings'){
+                requireOfflinePermission('manage_settings');
+                var name=String(body.name||'').trim();
+                if(name.length<2||name.length>120)throw offlineError('Le nom de l’association doit contenir entre 2 et 120 caractères.');
+                queueOfflineRequest(path,options);settings={name:name};saveData();
+                return {name:name};
+            }
+            if(method==='PUT'&&route==='/admin/dashboard-content'){
+                requireOfflinePermission('manage_settings');
+                if(!body||!Array.isArray(body.events)||!Array.isArray(body.announcements)||
+                    !Number.isSafeInteger(body.goalAmount)||body.goalAmount<0)
+                    throw offlineError('Le contenu du tableau de bord est invalide.');
+                queueOfflineRequest(path,options);dashboardContent=body;saveData();
+                return {dashboardContent:dashboardContent};
+            }
+            var permissionRoute=route.match(/^\/admin\/users\/(\d+)\/permissions$/);
+            if(permissionRoute&&method==='PATCH'){
+                if(currentUser.role!=='superadmin')throw offlineError('Cette action est réservée au super-administrateur.',403);
+                if(body.permissions&&body.permissions.manage_members!==true)throw offlineError('La gestion des membres est obligatoire pour un administrateur.');
+                var adminId=Number(permissionRoute[1]);
+                var rights=['manage_settings','manage_members','manage_finance','manage_opportunities','view_audit','manage_data'];
+                if(!body.permissions||Object.keys(body.permissions).some(function(right){return rights.indexOf(right)===-1;})||
+                    rights.some(function(right){return typeof body.permissions[right]!=='boolean';}))
+                    throw offlineError('Données d’autorisation invalides.');
+                var admins=offlineCachedUsers(cache).map(function(user){
+                    return user.id===adminId?Object.assign({},user,{permissions:body.permissions}):user;
+                });
+                queueOfflineRequest(path,options);adminManagementUsers=admins;users=admins;
+                cache.users=admins;window.AALCGTOfflineStore.writeCache(currentUser.id,cache);
+                return {admin:admins.find(function(user){return user.id===adminId;})};
+            }
+            var userRoute=route.match(/^\/admin\/users\/(\d+)$/);
+            if(userRoute&&method==='PATCH'){
+                requireOfflinePermission('manage_members');
+                var targetId=Number(userRoute[1]),cachedUsers=offlineCachedUsers(cache),target=cachedUsers.find(function(user){return Number(user.id)===targetId;});
+                if(!target)throw offlineError('Le profil membre n’est pas disponible dans le cache hors ligne.');
+                if(body.password)throw offlineError('Le membre doit réinitialiser son mot de passe depuis son adresse e-mail.');
+                if(currentUser.role!=='superadmin'&&target.role!=='membre')throw offlineError('Seul le super-administrateur peut gérer les comptes administrateurs.',403);
+                if(currentUser.role!=='superadmin'&&body.role!==undefined&&body.role!==target.role)
+                    throw offlineError('Seul le super-administrateur peut modifier le rôle administrateur.',403);
+                if(currentUser.role==='superadmin'&&body.role!==undefined&&!['admin','membre'].includes(body.role))throw offlineError('Le rôle doit être administrateur ou membre.');
+                if(currentUser.role==='superadmin'&&targetId===Number(currentUser.id)&&body.role!==undefined)
+                    throw offlineError('Vous ne pouvez pas modifier votre propre rôle.');
+                var updated=Object.assign({},target);
+                Object.keys(body).forEach(function(key){if(key!=='password')updated[key]=body[key];});
+                if(body.bureauRole!==undefined&&!['','conseil-administration','president','vice-president','tresorier','tresorier-adjoint','secretaire','secretaire-adjoint','adjoint','porte-parole','gestionnaire-crise','organisateur','communication','partenariats','vie-associative'].includes(body.bureauRole))
+                    throw offlineError('Fonction au bureau invalide.');
+                if(currentUser.role==='superadmin'&&body.role!==undefined&&body.role!==target.role)
+                    updated.permissions=body.role==='admin'?{manage_members:true}:{};
+                var nextUsers=cachedUsers.map(function(user){return Number(user.id)===targetId?updated:user;});
+                queueOfflineRequest(path,options);users=nextUsers;adminManagementUsers=nextUsers;
+                cache.users=nextUsers;window.AALCGTOfflineStore.writeCache(currentUser.id,cache);
+                return {user:updated};
+            }
+            if(userRoute&&method==='DELETE'){
+                requireOfflinePermission('manage_members');
+                var removeId=Number(userRoute[1]);
+                if(removeId===Number(currentUser.id))throw offlineError('Vous ne pouvez pas désactiver votre propre compte.');
+                var targetUser=offlineCachedUsers(cache).find(function(user){return Number(user.id)===removeId;});
+                if(!targetUser)throw offlineError('Le profil membre n’est pas disponible dans le cache hors ligne.');
+                if(currentUser.role!=='superadmin'&&targetUser.role!=='membre')throw offlineError('Seul le super-administrateur peut gérer les comptes administrateurs.',403);
+                queueOfflineRequest(path,options);users=users.filter(function(user){return Number(user.id)!==removeId;});
+                adminManagementUsers=adminManagementUsers.filter(function(user){return Number(user.id)!==removeId;});
+                cache.users=users;window.AALCGTOfflineStore.writeCache(currentUser.id,cache);
+                return null;
+            }
+            var assignmentRoute=route.match(/^\/admin\/managed-members\/(\d+)$/);
+            if(assignmentRoute&&method==='PUT'){
+                requireOfflinePermission('manage_members');
+                var memberId=Number(assignmentRoute[1]),memberIds=(currentUser.managesMembers||cache.memberIds||[]).slice();
+                memberIds=body.assigned?Array.from(new Set(memberIds.concat([memberId]))):memberIds.filter(function(id){return Number(id)!==memberId;});
+                queueOfflineRequest(path,options);currentUser.managesMembers=memberIds;cache.memberIds=memberIds;
+                rememberOfflineProfile(currentUser);
+                return {memberIds:memberIds};
+            }
+            if(method==='DELETE'&&route==='/data/audit'){
+                requireOfflinePermission('view_audit');queueOfflineRequest(path,options);auditLog=[];saveData();return null;
+            }
+            if(method==='DELETE'&&route==='/data/archives'){
+                requireOfflinePermission('view_audit');queueOfflineRequest(path,options);archives=[];saveData();return null;
+            }
+            if(method==='POST'&&route==='/admin/data/import'){
+                throw offlineError('La restauration d’une sauvegarde nécessite une connexion Internet.');
+            }
+            throw offlineError('Cette opération n’est pas disponible hors ligne. Les opérations prises en charge se synchroniseront lorsque la connexion sera rétablie.');
+        }
+        var supabaseLibraryLoad=null;
+        async function ensureSupabaseLibrary(){
+            if(window.supabase&&typeof window.supabase.createClient==='function')return;
+            if(!navigator.onLine)throw offlineError('La bibliothèque de connexion n’est pas disponible hors ligne.');
+            if(!supabaseLibraryLoad){
+                supabaseLibraryLoad=new Promise(function(resolve,reject){
+                    var script=document.createElement('script');
+                    script.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+                    script.onload=resolve;
+                    script.onerror=function(){reject(new TypeError('Network error while loading the Supabase client.'));};
+                    document.head.appendChild(script);
+                }).then(function(){
+                    if(!window.supabase||typeof window.supabase.createClient!=='function')
+                        throw new Error('La bibliothèque Supabase ne s’est pas initialisée correctement.');
+                }).catch(function(error){supabaseLibraryLoad=null;throw error;});
+            }
+            await supabaseLibraryLoad;
+        }
+        async function apiRequest(path,options){
+            options=options||{};
+            if(localStorage.getItem('aalcgt_offline_logout_v1')==='1'&&path.startsWith('/auth/')&&
+                path!=='/auth/me'&&path!=='/auth/logout')
+                throw offlineError('La déconnexion hors ligne est en attente. Restez en ligne quelques instants avant de vous reconnecter.');
+            if(!navigator.onLine)return offlineRequest(path,options);
+            try{
+                await ensureSupabaseLibrary();
+                var result=await window.SupabaseApi.request(path,options,currentUser);
+                if(path.split('?')[0]==='/data'&&currentUser)
+                    localStorage.setItem('aalcgt_data_cache_ready_'+currentUser.id,'1');
+                try{cacheOfflineResponse(path,result);}catch(cacheError){
+                    console.error('Mise en cache hors ligne impossible:',cacheError);
+                    updateConnectivityStatus('Données reçues, mais cache hors ligne insuffisant : '+cacheError.message);
+                }
+                return result;
+            }catch(error){
+                if(isNetworkUnavailable(error))return offlineRequest(path,options);
+                throw error;
+            }
+        }
+        var syncInProgress=null;
+        async function synchronizePendingWrites(){
+            if(!currentUser||!navigator.onLine)return;
+            var queue=window.AALCGTOfflineStore.readQueue(currentUser.id);
+            while(queue.length){
+                var operation=queue[0];
+                await window.SupabaseApi.request(operation.path,operation.request,currentUser);
+                queue.shift();
+                window.AALCGTOfflineStore.writeQueue(currentUser.id,queue);
+                updateConnectivityStatus();
+            }
+        }
+        async function refreshApplication(showErrors){
+            var button=document.getElementById('refresh-data-button');
+            if(!navigator.onLine){updateConnectivityStatus('Hors ligne — vos modifications restent sur cet appareil.');return;}
+            if(syncInProgress)return syncInProgress;
+            if(button)button.disabled=true;
+            syncInProgress=(async function(){
+                var syncNotice='';
+                try{
+                    await ensureSupabaseLibrary();
+                    if(currentUser){
+                        var session=await window.SupabaseApi.request('/auth/me',{},currentUser);
+                        if(Number(session.user.id)!==Number(currentUser.id))throw offlineError('La session a changé. Reconnectez-vous avant la synchronisation.',401);
+                        currentUser=session.user;rememberOfflineProfile(currentUser);
+                        await synchronizePendingWrites();
+                        await loadSharedData(false);
+                        await loadUsersFromServer();
+                        renderDashboard();renderTransactions();renderOpportunities();renderGroups();renderMessages();renderAuditLog();renderArchives();
+                    }
+                    if(navigator.serviceWorker){
+                        var registration=await navigator.serviceWorker.getRegistration();
+                        if(registration)await registration.update();
+                    }
+                    updateConnectivityStatus('En ligne — synchronisation et actualisation terminées.');
+                }catch(error){
+                    syncNotice='Synchronisation interrompue : '+error.message;
+                    updateConnectivityStatus(syncNotice);
+                    if(showErrors)alert('Actualisation impossible : '+error.message);
+                    else console.error('Synchronisation hors ligne interrompue:',error);
+                }finally{
+                    syncInProgress=null;
+                    if(button)button.disabled=false;
+                    updateConnectivityStatus(syncNotice);
+                }
+            })();
+            return syncInProgress;
+        }
+        var installPromptEvent=null;
+        async function installApplication(){
+            if(installPromptEvent){
+                installPromptEvent.prompt();
+                await installPromptEvent.userChoice;
+                installPromptEvent=null;
+                return;
+            }
+            alert('Pour installer l’application :\n\n• Android / Chrome : menu ⋮ puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».\n• iPhone / iPad : bouton Partager puis « Sur l’écran d’accueil ».\n• Ordinateur / Chrome ou Edge : icône d’installation dans la barre d’adresse ou menu du navigateur.');
+        }
+        window.addEventListener('beforeinstallprompt',function(event){
+            event.preventDefault();installPromptEvent=event;
+            var button=document.getElementById('install-app-button');if(button)button.textContent='⬇ Installer l’application';
+        });
+        window.addEventListener('appinstalled',function(){
+            installPromptEvent=null;
+            var button=document.getElementById('install-app-button');if(button)button.style.display='none';
+        });
+        window.addEventListener('online',function(){
+            updateConnectivityStatus();
+            if(localStorage.getItem('aalcgt_offline_logout_v1')==='1'){
+                ensureSupabaseLibrary().then(function(){
+                    return window.SupabaseApi.getClient().auth.signOut();
+                }).then(function(result){
+                    if(result.error)throw result.error;
+                    localStorage.removeItem('aalcgt_offline_logout_v1');
+                    updateConnectivityStatus();
+                    if(currentUser)refreshApplication(false);
+                }).catch(function(error){
+                    console.error('Finalisation de la déconnexion hors ligne impossible:',error);
+                    updateConnectivityStatus('Déconnexion hors ligne en attente : '+error.message);
+                });
+                return;
+            }
+            if(currentUser)refreshApplication(false);
+        });
+        window.addEventListener('offline',function(){updateConnectivityStatus();});
         async function verifyAdminPermission(right){
             try{await apiRequest('/admin/access?permission='+right);return true;}
             catch(error){alert(error.message);return false;}
@@ -1892,6 +2321,7 @@
                 var assignments=await apiRequest('/admin/managed-members');
                 currentUser.managesMembers=assignments.memberIds;
             }
+            rememberOfflineProfile(currentUser);
             renderDashboard();renderUsersList();renderAnnuaire();renderBureau();renderGroupMemberList();
         }
         async function logAudit(action){
@@ -2020,6 +2450,8 @@
             try{
                 var result=await apiRequest('/auth/login',{method:'POST',body:JSON.stringify({email:u,password:p})});
                 currentUser=result.user;
+                localStorage.removeItem('aalcgt_offline_logout_v1');
+                rememberOfflineProfile(currentUser);
                 var remember=document.getElementById('auth-remember');
                 if(remember&&remember.checked)localStorage.setItem('asso_remembered_email',u);
                 else localStorage.removeItem('asso_remembered_email');
@@ -2045,6 +2477,7 @@
         function showApp(){
             var ls=document.getElementById('login-screen'),ac=document.getElementById('app-container');
             if(ls)ls.style.display='none'; if(ac)ac.style.display='flex';
+            updateConnectivityStatus();
             if(!currentUser){transactions=[];messages=[];auditLog=[];settings={name:'AUBE des Anciens du Lycee Coffi Gadeau Tiebissou'};dashboardContent={events:[],announcements:[],goalAmount:0};opportunities=[];archives=[];groups=[];users=[];adminManagementUsers=[];}
             var authTrigger=document.getElementById('btn-open-login'),userChip=document.getElementById('header-user-chip'),logoutButton=document.getElementById('btn-logout'),roleDisplay=document.getElementById('user-role-display');
             if(authTrigger)authTrigger.style.display=currentUser?'none':'inline-block';
@@ -2063,7 +2496,11 @@
                         var bureauZone=document.getElementById('bureau-admin-zone');if(bureauZone)bureauZone.style.display=hasPermission(currentUser,'manage_members')?'block':'none';
             document.querySelectorAll('.manage-cash').forEach(function(el){el.style.display=canManageCash(currentUser)?'':'none';});
             try{renderDashboard();}catch(e){} try{renderTransactions();}catch(e){} try{renderProfile();}catch(e){} try{renderAnnuaire();}catch(e){} try{renderBureau();}catch(e){} try{renderMyManagedMembers();}catch(e){} try{loadSettings();}catch(e){} try{renderAuditLog();}catch(e){} try{renderOpportunities();}catch(e){} try{renderOppStats();}catch(e){} try{renderMessages();}catch(e){} try{renderMsgStats();}catch(e){} try{renderGlobalStats();}catch(e){} try{renderGroupMemberList();}catch(e){}
-            if(currentUser)loadUsersFromServer().catch(function(error){var el=document.getElementById('auth-error-login');if(el){el.innerText='Impossible de charger les membres : '+error.message;el.style.display='block';}});
+            if(currentUser)loadUsersFromServer().then(function(){
+                updateConnectivityStatus();
+                if(navigator.onLine&&window.AALCGTOfflineStore&&window.AALCGTOfflineStore.readQueue(currentUser.id).length)
+                    refreshApplication(false);
+            }).catch(function(error){var el=document.getElementById('auth-error-login');if(el){el.innerText='Impossible de charger les membres : '+error.message;el.style.display='block';}});
             updateGlobalBackButton();
         }
         try{window.showApp=showApp;}catch(e){}
@@ -2313,7 +2750,17 @@
         }
         async function logout(){
             try{
+                if(currentUser&&window.AALCGTOfflineStore){
+                    var pending=window.AALCGTOfflineStore.readQueue(currentUser.id);
+                    if(pending.length&&navigator.onLine){
+                        try{await synchronizePendingWrites();}
+                        catch(syncError){
+                            if(!confirm('Certaines modifications n’ont pas pu être synchronisées. Elles resteront conservées sur cet appareil pour ce compte. Voulez-vous quand même vous déconnecter ?'))return;
+                        }
+                    }else if(pending.length&&!confirm('Vous avez des modifications non synchronisées. Elles resteront sur cet appareil pour ce compte. Voulez-vous quand même vous déconnecter ?'))return;
+                }
                 await apiRequest('/auth/logout',{method:'POST',body:'{}'});
+                localStorage.removeItem('aalcgt_cached_profile_v1');
                 currentUser=null;showApp();showSection('dashboard');
             }catch(error){
                 if(error.status===401){currentUser=null;showApp();showSection('dashboard');return;}
@@ -3529,6 +3976,11 @@ function printReceipt(){
         (async function init(){
             startClock();
             renderSocialLinks();
+            updateConnectivityStatus();
+            var installButton=document.getElementById('install-app-button');
+            if(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true){
+                if(installButton)installButton.style.display='none';
+            }
             var communityDock=document.getElementById('community-dock');
             var communityToggle=document.getElementById('community-dock-toggle');
             if(communityDock&&communityToggle)communityToggle.addEventListener('click',function(){
@@ -3549,7 +4001,17 @@ function printReceipt(){
                 if(rememberedCheckbox)rememberedCheckbox.checked=true;
             }
             try{updateThemeImages();}catch(e){}
-            try{var result=await apiRequest('/auth/me');currentUser=result.user;await loadSharedData(true);}
+            try{
+                if(localStorage.getItem('aalcgt_offline_logout_v1')==='1'&&navigator.onLine){
+                    await ensureSupabaseLibrary();
+                    var logoutResult=await window.SupabaseApi.getClient().auth.signOut();
+                    if(logoutResult.error)throw logoutResult.error;
+                    localStorage.removeItem('aalcgt_offline_logout_v1');
+                }
+                var result=await apiRequest('/auth/me');currentUser=result.user;rememberOfflineProfile(currentUser);
+                if(!navigator.onLine)restoreOfflineSnapshot(currentUser.id);
+                await loadSharedData(true);
+            }
             catch(error){
                 if(error.status!==401){
                     var authError=document.getElementById('auth-error-login');
